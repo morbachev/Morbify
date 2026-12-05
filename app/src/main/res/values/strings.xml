@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Morbify</string>
+    <string name="notification_listener_label">Morbify Spotify履歴</string>
+</resources>

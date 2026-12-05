@@ -1,0 +1,43 @@
+# Gradle / Android Studio
+.gradle/
+.kotlin/
+.idea/
+*.iml
+local.properties
+**/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# macOS
+.DS_Store
+__MACOSX/
+._*
+
+# Generated packages and signing material
+*.apk
+*.aab
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+keystore.properties
+signing.properties
+.env
+.env.*
+
+# Local diagnostics, exports and databases
+*.log
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+Morbify_Diagnostic_*.json
+Morbify_History_*.json
+/exports/
+/logs/
+/local-data/
+/outputs/
+/CHECKSUMS.sha256

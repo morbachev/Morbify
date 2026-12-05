@@ -1,0 +1,183 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "cbf028b92bfe4568081605f8b85afdce",
+    "entities": [
+      {
+        "tableName": "playback_records",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`record_id` TEXT NOT NULL, `started_at_utc_ms` INTEGER NOT NULL, `ended_at_utc_ms` INTEGER, `last_observed_at_utc_ms` INTEGER NOT NULL, `track_name` TEXT, `artist_name` TEXT, `album_name` TEXT, `album_artist_name` TEXT, `spotify_track_uri` TEXT, `duration_ms` INTEGER, `ms_played` INTEGER NOT NULL, `pause_count` INTEGER NOT NULL, `paused_ms` INTEGER NOT NULL, `seek_count` INTEGER NOT NULL, `start_position_ms` INTEGER, `end_position_ms` INTEGER, `is_local_file` INTEGER, `playback_type` TEXT, `airplane_mode_at_start` INTEGER NOT NULL, `recording_status` TEXT NOT NULL, `boundary_reason` TEXT, `sync_state` TEXT NOT NULL, PRIMARY KEY(`record_id`))",
+        "fields": [
+          {
+            "fieldPath": "recordId",
+            "columnName": "record_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startedAtUtcMs",
+            "columnName": "started_at_utc_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endedAtUtcMs",
+            "columnName": "ended_at_utc_ms",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastObservedAtUtcMs",
+            "columnName": "last_observed_at_utc_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "trackName",
+            "columnName": "track_name",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "artistName",
+            "columnName": "artist_name",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "albumName",
+            "columnName": "album_name",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "albumArtistName",
+            "columnName": "album_artist_name",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "spotifyTrackUri",
+            "columnName": "spotify_track_uri",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "durationMs",
+            "columnName": "duration_ms",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "msPlayed",
+            "columnName": "ms_played",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pauseCount",
+            "columnName": "pause_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pausedMs",
+            "columnName": "paused_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "seekCount",
+            "columnName": "seek_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startPositionMs",
+            "columnName": "start_position_ms",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "endPositionMs",
+            "columnName": "end_position_ms",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "isLocalFile",
+            "columnName": "is_local_file",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "playbackType",
+            "columnName": "playback_type",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "airplaneModeAtStart",
+            "columnName": "airplane_mode_at_start",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recordingStatus",
+            "columnName": "recording_status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "boundaryReason",
+            "columnName": "boundary_reason",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "syncState",
+            "columnName": "sync_state",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "record_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_playback_records_recording_status",
+            "unique": false,
+            "columnNames": [
+              "recording_status"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_playback_records_recording_status` ON `${TABLE_NAME}` (`recording_status`)"
+          },
+          {
+            "name": "index_playback_records_sync_state",
+            "unique": false,
+            "columnNames": [
+              "sync_state"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_playback_records_sync_state` ON `${TABLE_NAME}` (`sync_state`)"
+          },
+          {
+            "name": "index_playback_records_ended_at_utc_ms",
+            "unique": false,
+            "columnNames": [
+              "ended_at_utc_ms"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_playback_records_ended_at_utc_ms` ON `${TABLE_NAME}` (`ended_at_utc_ms`)"
+          },
+          {
+            "name": "index_playback_records_last_observed_at_utc_ms",
+            "unique": false,
+            "columnNames": [
+              "last_observed_at_utc_ms"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_playback_records_last_observed_at_utc_ms` ON `${TABLE_NAME}` (`last_observed_at_utc_ms`)"
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'cbf028b92bfe4568081605f8b85afdce')"
+    ]
+  }
+}
