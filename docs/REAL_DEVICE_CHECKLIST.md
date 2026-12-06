@@ -13,7 +13,7 @@ Phase 1 APKのGalaxy S25 Ultraへのインストールと基本動作は利用�
 | Android／ビルド | 未記入 |
 | One UI | 未記入 |
 | Spotify | 未記入 |
-| Morbify | `0.3.0-phase2` |
+| Morbify | `0.3.4-phase2-stabilityfix` |
 | Phase 1 APK SHA-256 | `CHECKSUMS.sha256`参照 |
 | Phase 2 APK SHA-256 | `CHECKSUMS.sha256`参照 |
 | OneDriveアカウント種別 | 個人Microsoftアカウント |

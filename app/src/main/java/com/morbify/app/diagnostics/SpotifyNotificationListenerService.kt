@@ -1,9 +1,11 @@
 package com.morbify.app.diagnostics
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.media.session.MediaSession
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import java.lang.ref.WeakReference
@@ -24,6 +26,7 @@ class SpotifyNotificationListenerService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        reconnectPending = false
         if (connected) {
             coordinator.refreshActiveSessions()
             return
@@ -41,6 +44,7 @@ class SpotifyNotificationListenerService : NotificationListenerService() {
         coordinator.stop()
         connected = false
         DiagnosticRepository.setListenerConnected(false)
+        requestAutomaticReconnect()
         super.onListenerDisconnected()
     }
 
@@ -113,7 +117,27 @@ class SpotifyNotificationListenerService : NotificationListenerService() {
         captureActiveSpotifyNotifications("manual_notification_snapshot")
     }
 
+    private fun requestAutomaticReconnect() {
+        val manager = getSystemService(NotificationManager::class.java)
+        val component = ComponentName(this, javaClass)
+        if (!manager.isNotificationListenerAccessGranted(component)) return
+        val now = SystemClock.elapsedRealtime()
+        synchronized(reconnectLock) {
+            if (reconnectPending || !NotificationRebindThrottle.shouldRequest(lastReconnectRequestAt, now)) return
+            lastReconnectRequestAt = now
+            reconnectPending = true
+        }
+        runCatching { requestRebind(component) }
+            .onFailure { synchronized(reconnectLock) { reconnectPending = false } }
+    }
+
     companion object {
+        private val reconnectLock = Any()
+        @Volatile
+        private var lastReconnectRequestAt = Long.MIN_VALUE
+        @Volatile
+        private var reconnectPending = false
+
         @Volatile
         private var currentService: WeakReference<SpotifyNotificationListenerService>? = null
 
@@ -126,4 +150,11 @@ class SpotifyNotificationListenerService : NotificationListenerService() {
             requestRebind(component)
         }
     }
+}
+
+internal object NotificationRebindThrottle {
+    const val COOLDOWN_MS = 15_000L
+
+    fun shouldRequest(lastRequestAt: Long, now: Long): Boolean =
+        lastRequestAt == Long.MIN_VALUE || now - lastRequestAt >= COOLDOWN_MS
 }

@@ -14,17 +14,16 @@ interface PlaybackHistoryDao {
     @Query("SELECT * FROM playback_records WHERE recording_status = 'in_progress'")
     suspend fun inProgressRecords(): List<PlaybackRecordEntity>
 
-    @Query("SELECT COUNT(*) FROM playback_records WHERE recording_status != 'in_progress'")
-    suspend fun finalizedCount(): Int
-
-    @Query("SELECT COUNT(*) FROM playback_records WHERE recording_status != 'in_progress' AND sync_state = 'unsynced'")
-    suspend fun unsyncedCount(): Int
-
-    @Query("SELECT COUNT(*) FROM playback_records WHERE recording_status != 'in_progress' AND sync_state != 'synced'")
-    suspend fun pendingSyncCount(): Int
-
-    @Query("SELECT COUNT(*) FROM playback_records WHERE recording_status = 'in_progress'")
-    suspend fun inProgressCount(): Int
+    @Query(
+        """
+        SELECT
+          (SELECT COUNT(*) FROM playback_records WHERE recording_status != 'in_progress' AND sync_state = 'synced') AS synced,
+          (SELECT COUNT(*) FROM playback_records WHERE recording_status != 'in_progress' AND sync_state = 'unsynced') AS unsynced,
+          (SELECT COUNT(*) FROM playback_records WHERE recording_status != 'in_progress' AND sync_state = 'conflict') AS conflict_count,
+          (SELECT COUNT(*) FROM playback_records WHERE recording_status = 'in_progress') AS in_progress
+        """,
+    )
+    suspend fun countSnapshot(): HistoryCountSnapshot
 
     @Query(
         """
@@ -51,8 +50,8 @@ interface PlaybackHistoryDao {
     @Query("SELECT * FROM playback_records WHERE recording_status != 'in_progress' ORDER BY COALESCE(ended_at_utc_ms, last_observed_at_utc_ms), record_id")
     suspend fun allFinalized(): List<PlaybackRecordEntity>
 
-    @Query("SELECT * FROM playback_records WHERE recording_status != 'in_progress' AND sync_state != 'synced'")
-    suspend fun pendingSyncRecords(): List<PlaybackRecordEntity>
+    @Query("SELECT * FROM playback_records WHERE recording_status != 'in_progress' AND sync_state IN (:syncStates)")
+    suspend fun recordsForSyncStates(syncStates: List<String>): List<PlaybackRecordEntity>
 
     @Query("SELECT * FROM playback_records WHERE record_id IN (:recordIds)")
     suspend fun recordsByIds(recordIds: List<String>): List<PlaybackRecordEntity>
@@ -63,3 +62,12 @@ interface PlaybackHistoryDao {
     @Query("UPDATE playback_records SET sync_state = :syncState WHERE record_id IN (:recordIds)")
     suspend fun updateSyncState(recordIds: List<String>, syncState: String)
 }
+
+data class HistoryCountSnapshot(
+    val synced: Int,
+    val unsynced: Int,
+    @androidx.room.ColumnInfo(name = "conflict_count")
+    val conflict: Int,
+    @androidx.room.ColumnInfo(name = "in_progress")
+    val inProgress: Int,
+)

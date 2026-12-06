@@ -61,7 +61,19 @@ fun PlaybackRecordEntity.toMorbifyJsonObject(): JSONObject =
 
 object PlaybackRecordJsonParser {
     fun parse(value: JSONObject): PlaybackRecordEntity {
+        value.requireKeys("ts", "ms_played", "morbify")
         val extension = value.getJSONObject("morbify")
+        extension.requireKeys(
+            "schema_version",
+            "record_id",
+            "started_at",
+            "pause_count",
+            "paused_ms",
+            "seek_count",
+            "airplane_mode_at_start",
+            "recording_status",
+            "last_observed_at",
+        )
         require(extension.getInt("schema_version") == 1) { "Unsupported Morbify schema" }
         val recordId = extension.getString("record_id")
         UUID.fromString(recordId)
@@ -109,5 +121,40 @@ object PlaybackRecordJsonParser {
     private fun JSONObject.nullableBoolean(name: String): Boolean? =
         if (!has(name) || isNull(name)) null else getBoolean(name)
 
+    private fun JSONObject.requireKeys(vararg names: String) {
+        names.forEach { name -> require(has(name)) { "Missing required field: $name" } }
+    }
+
     private fun Long.nonNegative(name: String): Long = also { require(it >= 0L) { "$name must be non-negative" } }
+
+    fun sameRecord(left: PlaybackRecordEntity, right: PlaybackRecordEntity): Boolean =
+        differenceFields(left, right).isEmpty()
+
+    fun differenceFields(left: PlaybackRecordEntity, right: PlaybackRecordEntity): Set<String> = buildSet {
+        fun compare(name: String, leftValue: Any?, rightValue: Any?) {
+            if (leftValue != rightValue) add(name)
+        }
+        compare("record_id", left.recordId, right.recordId)
+        compare("started_at", left.startedAtUtcMs, right.startedAtUtcMs)
+        compare("ts", left.endedAtUtcMs, right.endedAtUtcMs)
+        compare("last_observed_at", left.lastObservedAtUtcMs, right.lastObservedAtUtcMs)
+        compare("master_metadata_track_name", left.trackName, right.trackName)
+        compare("artist_name", left.artistName, right.artistName)
+        compare("master_metadata_album_album_name", left.albumName, right.albumName)
+        compare("master_metadata_album_artist_name", left.albumArtistName, right.albumArtistName)
+        compare("spotify_track_uri", left.spotifyTrackUri, right.spotifyTrackUri)
+        compare("duration_ms", left.durationMs, right.durationMs)
+        compare("ms_played", left.msPlayed, right.msPlayed)
+        compare("pause_count", left.pauseCount, right.pauseCount)
+        compare("paused_ms", left.pausedMs, right.pausedMs)
+        compare("seek_count", left.seekCount, right.seekCount)
+        compare("start_position_ms", left.startPositionMs, right.startPositionMs)
+        compare("end_position_ms", left.endPositionMs, right.endPositionMs)
+        compare("is_local_file", left.isLocalFile, right.isLocalFile)
+        compare("playback_type", left.playbackType, right.playbackType)
+        compare("airplane_mode_at_start", left.airplaneModeAtStart, right.airplaneModeAtStart)
+        compare("recording_status", left.recordingStatus, right.recordingStatus)
+        compare("boundary_reason", left.boundaryReason, right.boundaryReason)
+        // sync_state is intentionally excluded: it is local metadata and is not exported.
+    }
 }

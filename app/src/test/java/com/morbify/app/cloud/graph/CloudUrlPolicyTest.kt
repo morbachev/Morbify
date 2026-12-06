@@ -20,6 +20,7 @@ class CloudUrlPolicyTest {
     fun preauthenticatedTransferRequiresRecognizedMicrosoftHttpsOrigin() {
         CloudUrlPolicy.requireMicrosoftTransfer("https://sn3302.up.1drv.com/up/opaque-token")
         CloudUrlPolicy.requireMicrosoftTransfer("https://public.dm.files.1drv.com/content")
+        CloudUrlPolicy.requireMicrosoftTransfer("https://storage.onedrive.live.com/items/content")
 
         assertThrows(IllegalArgumentException::class.java) {
             CloudUrlPolicy.requireMicrosoftTransfer("https://1drv.com.evil.example/up/token")

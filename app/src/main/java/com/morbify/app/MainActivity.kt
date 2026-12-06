@@ -51,9 +51,11 @@ class MainActivity : ComponentActivity() {
                     onConfirmAccountBinding = CloudSyncRuntime::confirmAccountBinding,
                     onDisconnectOneDrive = CloudSyncRuntime::disconnect,
                     onManualSync = CloudSyncRuntime::manualSync,
+                    onRecheckConflicts = CloudSyncRuntime::recheckConflicts,
                     onRestore = CloudSyncRuntime::restore,
                     onDismissCloudMessage = CloudSyncRuntime::clearMessage,
                     onCopyAuthDiagnostic = ::copyAuthenticationDiagnostic,
+                    onCopySyncDiagnostic = ::copySyncDiagnostic,
                 )
             }
         }
@@ -73,6 +75,13 @@ class MainActivity : ComponentActivity() {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("Morbify authentication diagnostic", report))
         Toast.makeText(this, "個人情報を含まない認証診断をコピーしました", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun copySyncDiagnostic() {
+        val report = CloudSyncRuntime.safeSyncDiagnosticReport()
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Morbify sync diagnostic", report))
+        Toast.makeText(this, "個人情報を含まない同期診断をコピーしました", Toast.LENGTH_SHORT).show()
     }
 
     private fun shareDiagnosticLog() {

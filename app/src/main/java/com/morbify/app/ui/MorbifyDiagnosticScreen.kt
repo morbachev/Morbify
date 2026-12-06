@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -72,9 +73,11 @@ fun MorbifyDiagnosticScreen(
     onConfirmAccountBinding: () -> Unit,
     onDisconnectOneDrive: () -> Unit,
     onManualSync: () -> Unit,
+    onRecheckConflicts: () -> Unit,
     onRestore: () -> Unit,
     onDismissCloudMessage: () -> Unit,
     onCopyAuthDiagnostic: () -> Unit,
+    onCopySyncDiagnostic: () -> Unit,
 ) {
     val diagnostic by stateFlow.collectAsStateWithLifecycle()
     val history by historyStateFlow.collectAsStateWithLifecycle()
@@ -122,6 +125,7 @@ fun MorbifyDiagnosticScreen(
                         cloud = cloud,
                         history = history,
                         onManualSync = onManualSync,
+                        onRecheckConflicts = onRecheckConflicts,
                         onOpenSettings = { page = AppPage.SETTINGS },
                     )
                 }
@@ -147,6 +151,12 @@ fun MorbifyDiagnosticScreen(
                     AuthenticationDiagnosticCard(
                         cloud = cloud,
                         onCopy = onCopyAuthDiagnostic,
+                    )
+                }
+                item {
+                    SyncDiagnosticCard(
+                        cloud = cloud,
+                        onCopy = onCopySyncDiagnostic,
                     )
                 }
                 item {
@@ -210,6 +220,47 @@ fun MorbifyDiagnosticScreen(
                 }) { Text("復元") }
             },
             dismissButton = { TextButton(onClick = { confirmRestore = false }) { Text("キャンセル") } },
+        )
+    }
+}
+
+@Composable
+private fun SyncDiagnosticCard(
+    cloud: CloudUiState,
+    onCopy: () -> Unit,
+) {
+    val diagnostic = cloud.syncDiagnostic
+    AppCard {
+        SectionTitle("OneDrive同期診断")
+        if (diagnostic == null) {
+            StatusRow("直近の結果", "未実行")
+            Text(
+                "同期失敗時の段階と安全な分類コードを表示します。",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        } else {
+            StatusRow("結果", diagnostic.outcome.code)
+            StatusRow("段階", diagnostic.stage)
+            StatusRow("コード", diagnostic.code)
+            diagnostic.httpStatusCode?.let { StatusRow("HTTP", it.toString()) }
+            diagnostic.retryAfterSeconds?.let { StatusRow("再試行待ち", "${it}秒") }
+            diagnostic.transferHost?.let { StatusRow("転送ホスト", it) }
+            StatusRow("新規同期", "${diagnostic.newlyUploadedRecords}件")
+            StatusRow("クラウド確認済み", "${diagnostic.confirmedExistingRecords}件")
+            StatusRow("残り未同期", "${diagnostic.remainingUnsynced}件")
+            StatusRow("残り競合", "${diagnostic.remainingConflicts}件")
+            if (diagnostic.conflictFieldNames.isNotEmpty()) {
+                StatusRow("競合フィールド", diagnostic.conflictFieldNames.joinToString(", "))
+            }
+        }
+        OutlinedButton(onClick = onCopy, modifier = Modifier.fillMaxWidth()) {
+            Text("安全な同期診断をコピー")
+        }
+        Text(
+            "トークン、署名付きURL、クエリ、メール、ID、曲名、JSON本文、例外本文は含めません。",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
         )
     }
 }
@@ -337,9 +388,11 @@ private fun CurrentMediaCard(state: DiagnosticUiState) {
 private fun HistoryCard(history: HistoryUiState, onExport: () -> Unit) {
     AppCard {
         SectionTitle("再生履歴")
-        StatusRow("確定・部分記録", "${history.finalizedCount}件")
+        StatusRow("総記録数（確定・部分）", "${history.finalizedCount}件")
         StatusRow("記録中", "${history.inProgressCount}件")
-        StatusRow("未同期・競合", "${history.unsyncedCount}件")
+        StatusRow("同期済み", "${history.syncedCount}件")
+        StatusRow("未同期", "${history.unsyncedCount}件")
+        StatusRow("競合", "${history.conflictCount}件")
         Button(
             onClick = onExport,
             enabled = history.finalizedCount > 0,
@@ -358,6 +411,7 @@ private fun OneDriveSummaryCard(
     cloud: CloudUiState,
     history: HistoryUiState,
     onManualSync: () -> Unit,
+    onRecheckConflicts: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     AppCard {
@@ -367,16 +421,35 @@ private fun OneDriveSummaryCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SectionTitle("OneDrive")
-            if (cloud.isBusy) CircularProgressIndicator(modifier = Modifier.height(22.dp), strokeWidth = 2.dp)
+            if (cloud.activeOperation != null) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        cloud.activeOperation.label,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                }
+            }
         }
         StatusRow("接続", cloud.connectionLabel())
         StatusRow("最終同期", formatTimestamp(cloud.lastSuccessAtUtcMs))
         cloud.persistentErrorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(
             onClick = onManualSync,
-            enabled = cloud.connected && !cloud.accountBindingRequired && !cloud.isBusy && history.finalizedCount > 0,
+            enabled = cloud.connected && !cloud.accountBindingRequired && !cloud.isBusy && history.unsyncedCount > 0,
             modifier = Modifier.fillMaxWidth(),
         ) { Text("今すぐ同期") }
+        if (history.conflictCount > 0) {
+            OutlinedButton(
+                onClick = onRecheckConflicts,
+                enabled = cloud.connected && !cloud.accountBindingRequired && !cloud.isBusy,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("競合を再確認") }
+        }
         OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
             Text("OneDrive設定")
         }

@@ -25,18 +25,25 @@ import com.morbify.app.cloud.graph.OneDriveGraphClient
 import com.morbify.app.cloud.sync.AccountBindingException
 import com.morbify.app.cloud.sync.CloudSyncCoordinator
 import com.morbify.app.cloud.sync.RestoreResult
+import com.morbify.app.cloud.sync.SafeSyncDiagnostic
+import com.morbify.app.cloud.sync.SyncDiagnosticStore
 import com.morbify.app.cloud.sync.SyncMetadataStore
+import com.morbify.app.cloud.sync.SyncOperation
 import com.morbify.app.cloud.sync.SyncRunResult
+import com.morbify.app.cloud.sync.buildSafeSyncReport
 import com.morbify.app.history.PlaybackHistoryRuntime
 import com.morbify.app.history.data.MorbifyDatabaseProvider
 import com.morbify.app.history.data.PlaybackHistoryRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
@@ -45,9 +52,11 @@ object CloudSyncRuntime {
     private lateinit var preferences: CloudPreferences
     private lateinit var historyRepository: PlaybackHistoryRepository
     private lateinit var metadataStore: SyncMetadataStore
+    private lateinit var syncDiagnosticStore: SyncDiagnosticStore
     private lateinit var authManager: MicrosoftAuthManager
     private lateinit var coordinator: CloudSyncCoordinator
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val operationMutex = Mutex()
     private val _state = MutableStateFlow(CloudUiState())
     val state: StateFlow<CloudUiState> = _state.asStateFlow()
 
@@ -56,6 +65,7 @@ object CloudSyncRuntime {
         if (::applicationContext.isInitialized) return
         applicationContext = context.applicationContext
         preferences = CloudPreferences(applicationContext)
+        syncDiagnosticStore = SyncDiagnosticStore(applicationContext)
         val database = MorbifyDatabaseProvider.get(applicationContext)
         historyRepository = PlaybackHistoryRepository(database)
         metadataStore = SyncMetadataStore(database.syncMetadataDao())
@@ -66,8 +76,15 @@ object CloudSyncRuntime {
             preferences = preferences,
             authManager = authManager,
             onHistoryChanged = PlaybackHistoryRuntime::refreshCounts,
+            onDiagnostic = { diagnostic ->
+                syncDiagnosticStore.set(diagnostic)
+                _state.update { it.copy(syncDiagnostic = diagnostic) }
+            },
         )
-        _state.value = _state.value.copy(settings = preferences.settings())
+        _state.value = _state.value.copy(
+            settings = preferences.settings(),
+            syncDiagnostic = syncDiagnosticStore.get(),
+        )
         scope.launch {
             refreshState()
             scheduleAutomaticSync(updateExisting = false)
@@ -98,7 +115,10 @@ object CloudSyncRuntime {
     fun connect(activity: Activity) {
         ensureInitialized()
         scope.launch {
-            setBusy(true)
+            if (!beginOperation(CloudActiveOperation.AUTHENTICATING)) {
+                publishMessage("別のOneDrive操作を実行中です")
+                return@launch
+            }
             try {
                 val ownerHash = withContext(Dispatchers.Main) { authManager.connect(activity) }
                 authManager.confirmConnectedAccount(ownerHash)
@@ -136,10 +156,12 @@ object CloudSyncRuntime {
                         "接続しました。ローカル履歴の同期先として確認してください"
                     },
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (exception: Exception) {
                 val diagnostic = exception.toSafeAuthDiagnostic(AuthenticationStage.INTERACTIVE_AUTH)
                 preferences.setAuthDiagnostic(diagnostic)
-                _state.value = _state.value.copy(authDiagnostic = diagnostic)
+                _state.update { it.copy(authDiagnostic = diagnostic) }
                 if (diagnostic.result == AuthenticationResult.CANCELLED) {
                     publishMessage("Microsoftサインインをキャンセルしました（${diagnostic.errorCode}）")
                 } else {
@@ -149,7 +171,7 @@ object CloudSyncRuntime {
                     )
                 }
             } finally {
-                setBusy(false)
+                endOperation()
             }
         }
     }
@@ -157,6 +179,10 @@ object CloudSyncRuntime {
     fun confirmAccountBinding() {
         ensureInitialized()
         scope.launch {
+            if (_state.value.activeOperation != null) {
+                publishMessage("OneDrive操作の完了後にもう一度お試しください")
+                return@launch
+            }
             val ownerHash = runCatching { authManager.currentOwnerHash() }.getOrNull()
             if (ownerHash == null) {
                 publishMessage("Microsoftアカウントへ接続してください", isError = true)
@@ -172,34 +198,49 @@ object CloudSyncRuntime {
     fun disconnect() {
         ensureInitialized()
         scope.launch {
-            setBusy(true)
+            if (!beginOperation(CloudActiveOperation.DISCONNECTING)) {
+                publishMessage("別のOneDrive操作を実行中です")
+                return@launch
+            }
             try {
                 authManager.disconnect()
                 WorkManager.getInstance(applicationContext).cancelUniqueWork(AUTO_SYNC_WORK_NAME)
                 WorkManager.getInstance(applicationContext).cancelUniqueWork(RETRY_SYNC_WORK_NAME)
                 refreshState(clearMessage = false)
                 publishMessage("OneDrive接続を解除しました。端末内履歴は保持されています")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 publishMessage("OneDrive接続を解除できませんでした", isError = true)
             } finally {
-                setBusy(false)
+                endOperation()
             }
         }
     }
 
     fun manualSync() {
         ensureInitialized()
-        scope.launch { performSync(verifyAllLocalMonths = true, automatic = false) }
+        scope.launch { performSync(SyncOperation.MANUAL, includeConflicts = false, automatic = false) }
+    }
+
+    fun recheckConflicts() {
+        ensureInitialized()
+        scope.launch { performSync(SyncOperation.CONFLICT_RECHECK, includeConflicts = true, automatic = false) }
     }
 
     fun restore() {
         ensureInitialized()
         scope.launch {
-            setBusy(true)
+            if (!beginOperation(CloudActiveOperation.RESTORING)) {
+                publishMessage("別のOneDrive操作を実行中です")
+                return@launch
+            }
             try {
                 val result = coordinator.restore()
                 refreshState(clearMessage = false)
-                publishMessage(result.restoreMessage())
+                publishMessage(result.restoreMessage(), result.invalidFiles > 0)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: AccountBindingException) {
                 metadataStore.failure("account_binding_required", "同期先アカウントの確認が必要です")
                 refreshState(clearMessage = false)
@@ -213,18 +254,18 @@ object CloudSyncRuntime {
                 refreshState(clearMessage = false)
                 publishMessage("OneDriveから安全に復元できませんでした。クラウドデータは変更していません", isError = true)
             } finally {
-                setBusy(false)
+                endOperation()
             }
         }
     }
 
-    suspend fun runWorkerSync(verifyAllLocalMonths: Boolean): SyncRunResult {
+    suspend fun runWorkerSync(): SyncRunResult {
         ensureInitialized()
-        return performSync(verifyAllLocalMonths = verifyAllLocalMonths, automatic = true)
+        return performSync(SyncOperation.AUTOMATIC, includeConflicts = false, automatic = true)
     }
 
     fun clearMessage() {
-        _state.value = _state.value.copy(message = null, messageIsError = false)
+        _state.update { it.copy(message = null, messageIsError = false) }
     }
 
     fun safeAuthenticationDiagnosticReport(): String {
@@ -235,17 +276,39 @@ object CloudSyncRuntime {
         )
     }
 
-    private suspend fun performSync(verifyAllLocalMonths: Boolean, automatic: Boolean): SyncRunResult {
-        setBusy(true)
+    fun safeSyncDiagnosticReport(): String {
+        ensureInitialized()
+        return buildSafeSyncReport(syncDiagnosticStore.get())
+    }
+
+    private suspend fun performSync(
+        operation: SyncOperation,
+        includeConflicts: Boolean,
+        automatic: Boolean,
+    ): SyncRunResult {
+        if (!beginOperation(CloudActiveOperation.SYNCING)) {
+            if (!automatic) publishMessage("別のOneDrive操作を実行中です")
+            return SyncRunResult.AlreadyRunning
+        }
         val result = try {
-            coordinator.sync(verifyAllLocalMonths)
+            coordinator.sync(operation, includeConflicts)
         } finally {
-            setBusy(false)
+            endOperation()
         }
         refreshState(clearMessage = false)
         if (!automatic) {
-            publishMessage(result.userMessage(), result is SyncRunResult.PermanentFailure)
-            if (result is SyncRunResult.Retry) scheduleRetry(result.retryAfterSeconds)
+            publishMessage(
+                result.userMessage(),
+                result is SyncRunResult.PermanentFailure || result is SyncRunResult.PartialSuccess,
+            )
+            when (result) {
+                is SyncRunResult.Retry -> scheduleRetry(result.retryAfterSeconds)
+                is SyncRunResult.Success, SyncRunResult.NothingToDo -> {
+                    // This is a manual call, so it cannot be the retry worker cancelling itself.
+                    WorkManager.getInstance(applicationContext).cancelUniqueWork(RETRY_SYNC_WORK_NAME)
+                }
+                else -> Unit
+            }
         }
         return result
     }
@@ -261,7 +324,7 @@ object CloudSyncRuntime {
         val delaySeconds = retryAfterSeconds?.coerceIn(30, TimeUnit.HOURS.toSeconds(24))
             ?: TimeUnit.MINUTES.toSeconds(30)
         val request = OneTimeWorkRequestBuilder<OneDriveSyncWorker>()
-            .setInputData(workDataOf(WORK_INPUT_VERIFY_ALL to true))
+            .setInputData(workDataOf(WORK_INPUT_NORMAL_SYNC to true))
             .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
             .setConstraints(constraints)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
@@ -278,21 +341,23 @@ object CloudSyncRuntime {
         val configured = CloudPreferences.isValidClientId(settings.clientId)
         val currentOwner = if (configured) runCatching { authManager.currentOwnerHash() }.getOrNull() else null
         val metadata = metadataStore.get()
-        val prior = _state.value
-        _state.value = prior.copy(
-            settings = settings,
-            configured = configured,
-            connected = currentOwner != null,
-            accountBindingRequired = currentOwner != null && preferences.ownerHash() != currentOwner,
-            lastAttemptAtUtcMs = metadata.lastAttemptAtUtcMs,
-            lastSuccessAtUtcMs = metadata.lastSuccessAtUtcMs,
-            lastRestoreAtUtcMs = metadata.lastRestoreAtUtcMs,
-            persistentErrorCode = metadata.lastErrorCode,
-            persistentErrorMessage = metadata.lastErrorMessage,
-            authDiagnostic = preferences.authDiagnostic(),
-            message = if (clearMessage) null else prior.message,
-            messageIsError = if (clearMessage) false else prior.messageIsError,
-        )
+        _state.update { prior ->
+            prior.copy(
+                settings = settings,
+                configured = configured,
+                connected = currentOwner != null,
+                accountBindingRequired = currentOwner != null && preferences.ownerHash() != currentOwner,
+                lastAttemptAtUtcMs = metadata.lastAttemptAtUtcMs,
+                lastSuccessAtUtcMs = metadata.lastSuccessAtUtcMs,
+                lastRestoreAtUtcMs = metadata.lastRestoreAtUtcMs,
+                persistentErrorCode = metadata.lastErrorCode,
+                persistentErrorMessage = metadata.lastErrorMessage,
+                authDiagnostic = preferences.authDiagnostic(),
+                syncDiagnostic = syncDiagnosticStore.get(),
+                message = if (clearMessage) null else prior.message,
+                messageIsError = if (clearMessage) false else prior.messageIsError,
+            )
+        }
     }
 
     private fun scheduleAutomaticSync(updateExisting: Boolean) {
@@ -324,25 +389,41 @@ object CloudSyncRuntime {
         )
     }
 
-    private fun setBusy(value: Boolean) {
-        _state.value = _state.value.copy(isBusy = value)
+    private fun beginOperation(operation: CloudActiveOperation): Boolean {
+        if (!operationMutex.tryLock()) return false
+        _state.update { it.copy(activeOperation = operation) }
+        return true
+    }
+
+    private fun endOperation() {
+        _state.update { it.copy(activeOperation = null) }
+        operationMutex.unlock()
     }
 
     private fun publishMessage(message: String, isError: Boolean = false) {
-        _state.value = _state.value.copy(message = message.take(512), messageIsError = isError)
+        _state.update { it.copy(message = message.take(512), messageIsError = isError) }
     }
 
     private fun SyncRunResult.userMessage(): String = when (this) {
-        is SyncRunResult.Success -> "同期完了: ${synchronizedRecords}件、${uploadedFiles}ファイル、競合${conflicts}件"
+        is SyncRunResult.Success -> summary.successMessage()
+        is SyncRunResult.PartialSuccess -> message
         is SyncRunResult.Retry -> message
         is SyncRunResult.AuthRequired -> message
         is SyncRunResult.AccountBindingRequired -> message
         is SyncRunResult.PermanentFailure -> message
-        SyncRunResult.NothingToDo -> "同期対象の履歴はありません"
+        SyncRunResult.AlreadyRunning -> "別のOneDrive操作を実行中です"
+        SyncRunResult.NothingToDo -> "新しい未同期履歴はありません"
     }
 
-    private fun RestoreResult.restoreMessage(): String =
-        "復元完了: 追加${inserted}件、既存${unchanged}件、競合${conflicts}件"
+    private fun com.morbify.app.cloud.sync.SyncSummary.successMessage(): String =
+        "同期完了: 新規${newlyUploadedRecords}件、確認済み${confirmedExistingRecords}件、" +
+            "残り未同期${remainingUnsynced}件、競合${remainingConflicts}件"
+
+    private fun RestoreResult.restoreMessage(): String = buildString {
+        append("復元完了: 追加${inserted}件、既存${unchanged}件、競合${conflicts}件")
+        if (resolvedConflicts > 0) append("、競合解消${resolvedConflicts}件")
+        if (invalidFiles > 0) append("、不正ファイル${invalidFiles}件は除外")
+    }
 
     private fun ensureInitialized() {
         check(::applicationContext.isInitialized) { "CloudSyncRuntime is not initialized" }
@@ -350,7 +431,14 @@ object CloudSyncRuntime {
 
     const val AUTO_SYNC_WORK_NAME = "morbify_onedrive_sync_24h"
     const val RETRY_SYNC_WORK_NAME = "morbify_onedrive_sync_retry"
-    const val WORK_INPUT_VERIFY_ALL = "verify_all_local_months"
+    const val WORK_INPUT_NORMAL_SYNC = "normal_sync"
+}
+
+enum class CloudActiveOperation(val label: String) {
+    AUTHENTICATING("認証中"),
+    SYNCING("同期中"),
+    RESTORING("復元中"),
+    DISCONNECTING("切断中"),
 }
 
 data class CloudUiState(
@@ -358,13 +446,16 @@ data class CloudUiState(
     val configured: Boolean = false,
     val connected: Boolean = false,
     val accountBindingRequired: Boolean = false,
-    val isBusy: Boolean = false,
+    val activeOperation: CloudActiveOperation? = null,
     val lastAttemptAtUtcMs: Long? = null,
     val lastSuccessAtUtcMs: Long? = null,
     val lastRestoreAtUtcMs: Long? = null,
     val persistentErrorCode: String? = null,
     val persistentErrorMessage: String? = null,
     val authDiagnostic: SafeAuthDiagnostic? = null,
+    val syncDiagnostic: SafeSyncDiagnostic? = null,
     val message: String? = null,
     val messageIsError: Boolean = false,
-)
+) {
+    val isBusy: Boolean get() = activeOperation != null
+}

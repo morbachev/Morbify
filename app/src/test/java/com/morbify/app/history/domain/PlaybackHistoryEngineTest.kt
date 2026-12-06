@@ -303,6 +303,82 @@ class PlaybackHistoryEngineTest {
         assertEquals(RecordingStatus.PARTIAL, partial.recordingStatus)
     }
 
+    @Test
+    fun `track change receipt time is used when new track carries stale state timestamp`() {
+        val engine = engine()
+        engine.onObservation(observation())
+        engine.onObservation(observation(elapsed = 60_000, wall = 60_000, position = 60_000))
+        engine.onObservation(observation(elapsed = 120_000, wall = 120_000, position = 120_000))
+
+        val completed = engine.onObservation(
+            observation(
+                elapsed = 180_000,
+                wall = 180_000,
+                stateUpdatedElapsed = 120_000,
+                position = 0,
+                track = track(id = "spotify:track:b", title = "B"),
+            ),
+        ).recordsToUpsert.first()
+
+        assertEquals(180_000L, completed.msPlayed)
+        assertEquals(RecordingStatus.COMPLETE, completed.recordingStatus)
+        assertEquals(BoundaryReason.TRACK_CHANGE, completed.boundaryReason)
+    }
+
+    @Test
+    fun `wrap after an untrusted playing gap is retained as partial candidate`() {
+        val engine = engine()
+        engine.onObservation(observation(position = 241_000, track = track(duration = 244_000)))
+
+        val completed = engine.onObservation(
+            observation(
+                elapsed = 180_000,
+                wall = 180_000,
+                position = 100,
+                stateUpdatedElapsed = 180_000,
+                track = track(duration = 244_000),
+            ),
+        ).recordsToUpsert.first()
+
+        assertEquals(75_000L, completed.msPlayed)
+        assertEquals(RecordingStatus.PARTIAL, completed.recordingStatus)
+        assertEquals(BoundaryReason.POSITION_WRAP_CANDIDATE, completed.boundaryReason)
+    }
+
+    @Test
+    fun `long observed pause does not make an otherwise trusted record partial`() {
+        val engine = engine()
+        engine.onObservation(observation())
+        engine.onObservation(
+            observation(
+                elapsed = 60_000,
+                wall = 60_000,
+                position = 60_000,
+                state = ObservedPlaybackState.PAUSED,
+            ),
+        )
+        engine.onObservation(
+            observation(
+                elapsed = 600_000,
+                wall = 600_000,
+                position = 60_000,
+                state = ObservedPlaybackState.PLAYING,
+            ),
+        )
+        val completed = engine.onObservation(
+            observation(
+                elapsed = 660_000,
+                wall = 660_000,
+                position = 0,
+                track = track(id = "spotify:track:b", title = "B"),
+            ),
+        ).recordsToUpsert.first()
+
+        assertEquals(120_000L, completed.msPlayed)
+        assertEquals(540_000L, completed.pausedMs)
+        assertEquals(RecordingStatus.COMPLETE, completed.recordingStatus)
+    }
+
     private fun engine() = PlaybackHistoryEngine(idFactory = { "record-${++nextId}" })
 
     private fun track(

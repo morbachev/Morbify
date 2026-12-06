@@ -8,6 +8,7 @@ internal object CloudUrlPolicy {
         "1drv.com",
         "livefilestore.com",
         "onedrive.com",
+        "onedrive.live.com",
         "sharepoint.com",
         "sharepoint-df.com",
         "storage.live.com",
@@ -24,8 +25,8 @@ internal object CloudUrlPolicy {
     fun requireMicrosoftTransfer(url: String) {
         val uri = validatedHttpsUri(url)
         val host = uri.host.lowercase()
-        require(TRANSFER_HOST_SUFFIXES.any { host == it || host.endsWith(".$it") }) {
-            "Morbify refuses an unrecognized Microsoft file-transfer origin"
+        if (TRANSFER_HOST_SUFFIXES.none { host == it || host.endsWith(".$it") }) {
+            throw CloudOriginRejectedException("transfer_origin_unrecognized", host)
         }
     }
 
@@ -45,3 +46,8 @@ internal object CloudUrlPolicy {
         return uri
     }
 }
+
+internal class CloudOriginRejectedException(
+    val diagnosticCode: String,
+    val safeHost: String?,
+) : IllegalArgumentException("Morbify refused an unrecognized cloud origin")

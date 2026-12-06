@@ -77,4 +77,4 @@ Microsoft公式Androidクイックスタートにもpublic client flowを有効�
 - APK signature verification: v2有効、signer 1件
 - Microsoft実アカウントでの再試行: このビルド環境では未実施
 
-最終成果物は `0.3.2-phase2-auditfix`（versionCode 5）です。同一application ID・同一署名のPhase 1／従来Phase 2へ上書きインストールできます。既存Roomデータベースと再生履歴を削除する処理は追加していません。
+認証設計は0.3.4 `0.3.4-phase2-stabilityfix`（versionCode 7）でも維持しています。同一application ID・同一署名のPhase 1／0.3.3から上書きインストールできます。既存Roomデータベースと再生履歴を削除する処理は追加していません。

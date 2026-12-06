@@ -11,8 +11,7 @@ class OneDriveSyncWorker(
 ) : CoroutineWorker(appContext, workerParams) {
     override suspend fun doWork(): Result {
         CloudSyncRuntime.initialize(applicationContext)
-        val verifyAll = inputData.getBoolean(CloudSyncRuntime.WORK_INPUT_VERIFY_ALL, false)
-        return when (CloudSyncRuntime.runWorkerSync(verifyAll)) {
+        return when (CloudSyncRuntime.runWorkerSync()) {
             is SyncRunResult.Retry -> Result.retry()
             else -> Result.success()
         }

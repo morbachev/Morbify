@@ -5,6 +5,7 @@ import com.morbify.app.history.domain.RecordingStatus
 import com.morbify.app.history.domain.SyncState
 import com.morbify.app.history.export.toMorbifyJsonObject
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -37,6 +38,26 @@ class CloudHistoryMergerTest {
         assertFalse(result.changed)
         assertEquals(setOf(ID_A), result.synchronizedRecordIds)
         assertTrue(result.conflictingRecordIds.isEmpty())
+    }
+
+    @Test
+    fun `cloud-only records survive adding local history and the next merge is a no-op`() {
+        val cloudOnly = record(ID_A, "Cloud only", "2026-12-05T01:00:00Z")
+        val local = record(ID_B, "Local", "2026-12-05T02:00:00Z")
+        val first = CloudHistoryMerger.merge(
+            JSONArray().put(cloudOnly.toMorbifyJsonObject()).toString(),
+            listOf(local),
+        )
+
+        val second = CloudHistoryMerger.merge(first.json, listOf(local))
+        val ids = (0 until JSONArray(second.json).length()).map { index ->
+            JSONArray(second.json).getJSONObject(index).getJSONObject("morbify").getString("record_id")
+        }.toSet()
+
+        assertEquals(setOf(ID_A, ID_B), ids)
+        assertEquals(setOf(ID_B), first.addedRecordIds)
+        assertFalse(second.changed)
+        assertEquals(setOf(ID_B), second.matchedRecordIds)
     }
 
     @Test
@@ -84,6 +105,65 @@ class CloudHistoryMergerTest {
         assertEquals(ID_A, restored.recordId)
         assertEquals("Track", restored.trackName)
         assertEquals(SyncState.SYNCED, restored.syncState)
+    }
+
+    @Test
+    fun `equivalent numeric representation and key order do not create conflict`() {
+        val local = record(ID_A, "Track", "2026-12-05T01:00:00Z")
+        val remoteObject = local.toMorbifyJsonObject()
+        remoteObject.put("ms_played", 170000.0)
+        remoteObject.getJSONObject("morbify").put("paused_ms", 5000.0)
+        val remote = JSONArray().put(JSONObject(remoteObject.toString())).toString()
+
+        val result = CloudHistoryMerger.merge(remote, listOf(local))
+
+        assertFalse(result.changed)
+        assertEquals(setOf(ID_A), result.matchedRecordIds)
+        assertTrue(result.conflictingRecordIds.isEmpty())
+    }
+
+    @Test
+    fun `unknown cloud field is preserved and reported as a conflict field`() {
+        val remoteRecord = record(ID_A, "Track", "2026-12-05T01:00:00Z")
+        val remoteObject = remoteRecord.toMorbifyJsonObject().put("future_extension", "preserve-me")
+        val newLocal = record(ID_B, "New", "2026-12-05T02:00:00Z")
+
+        val result = CloudHistoryMerger.merge(JSONArray().put(remoteObject).toString(), listOf(remoteRecord, newLocal))
+        val output = JSONArray(result.json)
+        val preserved = (0 until output.length())
+            .map(output::getJSONObject)
+            .first { it.getJSONObject("morbify").getString("record_id") == ID_A }
+
+        assertEquals(setOf(ID_A), result.conflictingRecordIds)
+        assertTrue("top.future_extension" in result.conflictFieldNames)
+        assertEquals("preserve-me", preserved.getString("future_extension"))
+        assertEquals(setOf(ID_B), result.addedRecordIds)
+    }
+
+    @Test
+    fun `sync and restore apply the same required schema validation`() {
+        val invalid = JSONObject()
+            .put("ms_played", 1)
+            .put("morbify", JSONObject().put("record_id", ID_A))
+        val json = JSONArray().put(invalid).toString()
+
+        assertThrows(CorruptCloudDataException::class.java) {
+            CloudHistoryMerger.merge(json, emptyList())
+        }
+        assertThrows(CorruptCloudDataException::class.java) {
+            CloudHistoryMerger.parseForRestore(json)
+        }
+    }
+
+    @Test
+    fun `complete month comparison checks content rather than byte size`() {
+        val first = record(ID_A, "Track A", "2026-12-05T01:00:00Z")
+        val second = first.copy(trackName = "Track B")
+        val left = JSONArray().put(first.toMorbifyJsonObject()).toString()
+        val right = JSONArray().put(second.toMorbifyJsonObject()).toString()
+
+        assertFalse(CloudHistoryMerger.sameDocument(left, right))
+        assertTrue(CloudHistoryMerger.sameDocument(left, JSONArray(left).toString(2)))
     }
 
     private fun record(id: String, title: String, endedAt: String): PlaybackRecordEntity {

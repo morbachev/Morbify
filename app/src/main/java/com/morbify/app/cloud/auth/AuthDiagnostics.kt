@@ -67,7 +67,7 @@ fun Throwable.toSafeAuthDiagnostic(
         .firstOrNull()
     val httpStatus = when (graph) {
         is GraphFailure.Authentication -> graph.statusCode
-        is GraphFailure.Permanent -> graph.statusCode
+        is GraphFailure.Permanent -> graph.statusCode.takeIf { it > 0 }
         else -> null
     }
     val code = when {
@@ -77,7 +77,11 @@ fun Throwable.toSafeAuthDiagnostic(
         graph is GraphFailure.RateLimited -> "GRAPH_RATE_LIMITED"
         graph is GraphFailure.Transient -> "GRAPH_NETWORK_OR_SERVER"
         graph is GraphFailure.Conflict -> "GRAPH_CONFLICT"
-        graph is GraphFailure.Permanent -> "GRAPH_HTTP_${graph.statusCode}"
+        graph is GraphFailure.Permanent -> if (graph.statusCode > 0) {
+            "GRAPH_HTTP_${graph.statusCode}"
+        } else {
+            graph.diagnosticCode.uppercase()
+        }
         msal != null -> safeCode(msal.errorCode) ?: "MSAL_ERROR"
         causes.any { it is AuthRequiredException } -> "AUTH_REQUIRED"
         else -> "UNEXPECTED_${safeCode(causes.lastOrNull()?.javaClass?.simpleName) ?: "ERROR"}"

@@ -23,7 +23,10 @@ class PlaybackHistoryEngine(
         }
 
         if (observation.track.isExplicitlyExcluded) {
-            accrueUntil(current, transitionElapsed(current, observation))
+            // A non-music metadata change belongs to the newly observed item. Its
+            // PlaybackState timestamp can still describe the previous song, so the
+            // receipt time is the only reliable cross-track boundary here.
+            accrueUntil(current, observation.elapsedRealtimeMs)
             val completed = finish(
                 current = current,
                 wallClockMs = observation.wallClockMs,
@@ -55,7 +58,10 @@ class PlaybackHistoryEngine(
         }
 
         if (!current.track.sameIdentityAs(stateAwareObservation.track)) {
-            accrueUntil(current, transitionElapsed(current, stateAwareObservation))
+            // Do not apply the new track's (or a stale previous track's) position
+            // timestamp to the old track. The trusted-gap cap still prevents a long
+            // unobserved interval from being invented as playback.
+            accrueUntil(current, stateAwareObservation.elapsedRealtimeMs)
             val completed = finish(
                 current = current,
                 wallClockMs = stateAwareObservation.wallClockMs,
@@ -68,14 +74,18 @@ class PlaybackHistoryEngine(
             active = null
             val records = mutableListOf(completed)
             if (stateAwareObservation.state == ObservedPlaybackState.PLAYING) {
-                val started = start(stateAwareObservation)
+                val started = start(
+                    stateAwareObservation.copy(
+                        stateUpdatedElapsedMs = stateAwareObservation.elapsedRealtimeMs,
+                    ),
+                )
                 records += started.toRecord()
             }
             return EngineOutput(records)
         }
 
         if (isPositionWrapCandidate(current, stateAwareObservation)) {
-            accrueUntil(current, transitionElapsed(current, stateAwareObservation))
+            accrueUntil(current, stateAwareObservation.elapsedRealtimeMs)
             val completed = finish(
                 current = current,
                 wallClockMs = stateAwareObservation.wallClockMs,
@@ -200,6 +210,7 @@ class PlaybackHistoryEngine(
             ObservedPlaybackState.PLAYING -> {
                 val trustedIntervalMs = intervalMs.coerceAtMost(maxTrustedPlayingGapMs)
                 current.msPlayed += (trustedIntervalMs * current.lastSpeed).toLong().coerceAtLeast(0L)
+                if (intervalMs > maxTrustedPlayingGapMs) current.hadUntrustedObservationGap = true
             }
             ObservedPlaybackState.PAUSED -> current.pausedMs += intervalMs
             else -> Unit
@@ -282,7 +293,8 @@ class PlaybackHistoryEngine(
         current.lastElapsedRealtimeMs = elapsedRealtimeMs
         current.lastPositionMs = endPositionMs ?: current.lastPositionMs
         val effectiveStatus = if (
-            status == RecordingStatus.COMPLETE && current.startedMidTrack
+            status == RecordingStatus.COMPLETE &&
+                (current.startedMidTrack || current.hadUntrustedObservationGap)
         ) {
             RecordingStatus.PARTIAL
         } else {
@@ -319,6 +331,7 @@ class PlaybackHistoryEngine(
         var pauseCount: Int = 0,
         var pausedMs: Long = 0L,
         var seekCount: Int = 0,
+        var hadUntrustedObservationGap: Boolean = false,
     ) {
         fun toRecord(): PlaybackRecord = PlaybackRecord(
             recordId = recordId,

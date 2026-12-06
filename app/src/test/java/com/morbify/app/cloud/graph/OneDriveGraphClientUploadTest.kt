@@ -24,7 +24,7 @@ class OneDriveGraphClientUploadTest {
     }
 
     @Test
-    fun final201WithDriveItemConfirmsUpload() = runBlocking {
+    fun final201WithDriveItemConfirmsUpload() {
         val content = "history".toByteArray()
         val client = OneDriveGraphClient(
             QueueHttpClient(
@@ -33,7 +33,26 @@ class OneDriveGraphClientUploadTest {
             ),
         )
 
-        client.uploadSafely("token", "root-id", "2026-12.json", null, content)
+        val result = runBlocking {
+            client.uploadSafely("token", "root-id", "2026-12.json", null, content)
+        }
+        org.junit.Assert.assertTrue(result.completionMetadataConfirmed)
+    }
+
+    @Test
+    fun final201WithoutCompleteMetadataRequiresGraphContentVerification() {
+        val content = "history".toByteArray()
+        val client = OneDriveGraphClient(
+            QueueHttpClient(
+                sessionResponse(),
+                response(201, """{"id":"item-id"}"""),
+            ),
+        )
+
+        val result = runBlocking {
+            client.uploadSafely("token", "root-id", "2026-12.json", null, content)
+        }
+        org.junit.Assert.assertFalse(result.completionMetadataConfirmed)
     }
 
     @Test
@@ -51,7 +70,7 @@ class OneDriveGraphClientUploadTest {
     fun interruptedTransferIsRetryableAndNotCompleted() {
         val client = OneDriveGraphClient(QueueHttpClient(sessionResponse(), IOException("offline")))
 
-        assertThrows(GraphFailure.Transient::class.java) {
+        assertThrows(GraphFailure.UploadOutcomeUnknown::class.java) {
             runBlocking {
                 client.uploadSafely("token", "root-id", "2026-12.json", null, "history".toByteArray())
             }

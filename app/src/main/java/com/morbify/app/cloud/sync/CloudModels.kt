@@ -34,23 +34,50 @@ data class CloudMonth(val year: Int, val month: Int) : Comparable<CloudMonth> {
 data class MergeResult(
     val json: String,
     val changed: Boolean,
-    val synchronizedRecordIds: Set<String>,
+    val addedRecordIds: Set<String>,
+    val matchedRecordIds: Set<String>,
     val conflictingRecordIds: Set<String>,
+    val conflictFieldNames: Set<String>,
 )
+
+val MergeResult.synchronizedRecordIds: Set<String>
+    get() = addedRecordIds + matchedRecordIds
 
 data class RestoreResult(
     val inserted: Int,
     val unchanged: Int,
     val conflicts: Int,
+    val resolvedConflicts: Int = 0,
+    val invalidFiles: Int = 0,
 )
 
 class CorruptCloudDataException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 sealed interface SyncRunResult {
-    data class Success(val uploadedFiles: Int, val synchronizedRecords: Int, val conflicts: Int) : SyncRunResult
-    data class Retry(val code: String, val message: String, val retryAfterSeconds: Long? = null) : SyncRunResult
+    data class Success(val summary: SyncSummary) : SyncRunResult
+    data class PartialSuccess(val summary: SyncSummary, val code: String, val message: String) : SyncRunResult
+    data class Retry(
+        val code: String,
+        val message: String,
+        val retryAfterSeconds: Long? = null,
+        val summary: SyncSummary = SyncSummary(),
+    ) : SyncRunResult
     data class AuthRequired(val message: String) : SyncRunResult
     data class AccountBindingRequired(val message: String) : SyncRunResult
     data class PermanentFailure(val code: String, val message: String) : SyncRunResult
+    data object AlreadyRunning : SyncRunResult
     data object NothingToDo : SyncRunResult
 }
+
+data class SyncSummary(
+    val uploadedFiles: Int = 0,
+    val newlyUploadedRecords: Int = 0,
+    val confirmedExistingRecords: Int = 0,
+    val newConflicts: Int = 0,
+    val existingConflicts: Int = 0,
+    val resolvedConflicts: Int = 0,
+    val remainingUnsynced: Int = 0,
+    val remainingConflicts: Int = 0,
+    val invalidFiles: Int = 0,
+    val conflictFieldNames: Set<String> = emptySet(),
+)

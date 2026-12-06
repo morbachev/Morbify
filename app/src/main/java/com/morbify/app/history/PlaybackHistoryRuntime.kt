@@ -89,7 +89,9 @@ object PlaybackHistoryRuntime {
     private fun publishCounts(counts: HistoryCounts) {
         _state.value = _state.value.copy(
             finalizedCount = counts.finalized,
+            syncedCount = counts.synced,
             unsyncedCount = counts.unsynced,
+            conflictCount = counts.conflict,
             inProgressCount = counts.inProgress,
             lastError = null,
         )
@@ -102,7 +104,9 @@ object PlaybackHistoryRuntime {
 
 data class HistoryUiState(
     val finalizedCount: Int = 0,
+    val syncedCount: Int = 0,
     val unsyncedCount: Int = 0,
+    val conflictCount: Int = 0,
     val inProgressCount: Int = 0,
     val lastError: String? = null,
 )
