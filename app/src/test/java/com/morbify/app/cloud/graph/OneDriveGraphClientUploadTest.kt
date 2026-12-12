@@ -1,6 +1,7 @@
 package com.morbify.app.cloud.graph
 
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.IOException
@@ -77,9 +78,25 @@ class OneDriveGraphClientUploadTest {
         }
     }
 
-    private fun sessionResponse() = response(
+    @Test
+    fun transferUploadDoesNotSendGraphBearerToken() {
+        val content = "history".toByteArray()
+        val http = QueueHttpClient(
+            sessionResponse("https://my.microsoftpersonalcontent.com/upload/opaque-session"),
+            response(201, """{"id":"item-id","size":${content.size},"file":{}}"""),
+        )
+
+        val result = runBlocking {
+            OneDriveGraphClient(http).uploadSafely("graph-token", "root-id", "2026-12.json", null, content)
+        }
+
+        assertEquals(true, result.completionMetadataConfirmed)
+        assertEquals(listOf("graph-token", null), http.accessTokens)
+    }
+
+    private fun sessionResponse(url: String = "https://sn3302.up.1drv.com/up/opaque-session") = response(
         200,
-        """{"uploadUrl":"https://sn3302.up.1drv.com/up/opaque-session"}""",
+        """{"uploadUrl":"$url"}""",
     )
 
     private fun response(code: Int, body: String) = GraphHttpResponse(
@@ -90,6 +107,7 @@ class OneDriveGraphClientUploadTest {
 
     private class QueueHttpClient(vararg outcomes: Any) : GraphHttpClient() {
         private val remaining = ArrayDeque(outcomes.toList())
+        val accessTokens = mutableListOf<String?>()
 
         override suspend fun request(
             method: String,
@@ -100,6 +118,7 @@ class OneDriveGraphClientUploadTest {
             headers: Map<String, String>,
             maximumResponseBytes: Int,
         ): GraphHttpResponse {
+            accessTokens += accessToken
             return when (val outcome = remaining.removeFirst()) {
                 is IOException -> throw outcome
                 is GraphHttpResponse -> outcome

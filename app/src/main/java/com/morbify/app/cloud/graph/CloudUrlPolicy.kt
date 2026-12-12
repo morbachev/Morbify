@@ -4,6 +4,9 @@ import java.net.URI
 
 internal object CloudUrlPolicy {
     private const val GRAPH_HOST = "graph.microsoft.com"
+    private val TRANSFER_EXACT_HOSTS = setOf(
+        "my.microsoftpersonalcontent.com",
+    )
     private val TRANSFER_HOST_SUFFIXES = setOf(
         "1drv.com",
         "livefilestore.com",
@@ -25,6 +28,7 @@ internal object CloudUrlPolicy {
     fun requireMicrosoftTransfer(url: String) {
         val uri = validatedHttpsUri(url)
         val host = uri.host.lowercase()
+        if (host in TRANSFER_EXACT_HOSTS) return
         if (TRANSFER_HOST_SUFFIXES.none { host == it || host.endsWith(".$it") }) {
             throw CloudOriginRejectedException("transfer_origin_unrecognized", host)
         }

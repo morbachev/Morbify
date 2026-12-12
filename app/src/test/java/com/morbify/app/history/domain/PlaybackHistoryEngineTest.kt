@@ -326,6 +326,71 @@ class PlaybackHistoryEngineTest {
     }
 
     @Test
+    fun `older state sample cannot reopen the previous track`() {
+        val engine = engine()
+        engine.onObservation(observation(elapsed = 1_000, wall = 1_000, stateUpdatedElapsed = 1_000))
+        engine.onObservation(
+            observation(
+                elapsed = 10_000,
+                wall = 10_000,
+                stateUpdatedElapsed = 10_000,
+                position = 9_000,
+                track = track(id = "spotify:track:b", title = "B"),
+            ),
+        )
+
+        val stale = engine.onObservation(
+            observation(
+                elapsed = 11_000,
+                wall = 11_000,
+                stateUpdatedElapsed = 9_000,
+                position = 1_000,
+                track = track(id = "spotify:track:a", title = "A"),
+            ),
+        )
+
+        assertTrue(stale.recordsToUpsert.isEmpty())
+        assertEquals("B", engine.activeRecord()?.trackName)
+    }
+
+    @Test
+    fun `position corroborates a long playing interval instead of applying the gap cap`() {
+        val engine = engine()
+        engine.onObservation(observation(position = 0))
+        engine.onObservation(
+            observation(
+                elapsed = 180_000,
+                wall = 180_000,
+                stateUpdatedElapsed = 180_000,
+                position = 180_000,
+            ),
+        )
+
+        assertEquals(180_000L, engine.activeRecord()?.msPlayed)
+        assertEquals(RecordingStatus.IN_PROGRESS, engine.activeRecord()?.recordingStatus)
+    }
+
+    @Test
+    fun `new track position beyond its duration is not copied into the new record`() {
+        val engine = engine()
+        engine.onObservation(observation(position = 1_000))
+
+        val output = engine.onObservation(
+            observation(
+                elapsed = 10_000,
+                wall = 10_000,
+                stateUpdatedElapsed = 10_000,
+                position = 150_000,
+                track = track(id = "spotify:track:b", title = "B", duration = 100_000),
+            ),
+        )
+
+        assertEquals(2, output.recordsToUpsert.size)
+        assertNull(output.recordsToUpsert[1].startPositionMs)
+        assertNull(output.recordsToUpsert[1].endPositionMs)
+    }
+
+    @Test
     fun `wrap after an untrusted playing gap is retained as partial candidate`() {
         val engine = engine()
         engine.onObservation(observation(position = 241_000, track = track(duration = 244_000)))

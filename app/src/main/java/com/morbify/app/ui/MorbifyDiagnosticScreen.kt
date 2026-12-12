@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -36,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
@@ -546,12 +549,19 @@ private fun OneDriveSettingsCard(
 @Composable
 private fun SettingsSwitch(label: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onChecked,
+            )
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChecked)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -571,8 +581,18 @@ private fun HistoryExportDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 ExportPreset.entries.forEach { entry ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = preset == entry, onClick = { preset = entry })
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(
+                                selected = preset == entry,
+                                role = Role.RadioButton,
+                                onClick = { preset = entry },
+                            )
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = preset == entry, onClick = null)
                         Text(entry.label)
                     }
                 }
@@ -596,17 +616,37 @@ private fun HistoryExportDialog(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text("形式", fontWeight = FontWeight.SemiBold)
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectable(
+                            selected = format == HistoryExportFormat.MORBIFY,
+                            role = Role.RadioButton,
+                            onClick = { format = HistoryExportFormat.MORBIFY },
+                        )
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     RadioButton(
                         selected = format == HistoryExportFormat.MORBIFY,
-                        onClick = { format = HistoryExportFormat.MORBIFY },
+                        onClick = null,
                     )
                     Text("Morbify形式")
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectable(
+                            selected = format == HistoryExportFormat.SPOTIFY_COMPATIBLE,
+                            role = Role.RadioButton,
+                            onClick = { format = HistoryExportFormat.SPOTIFY_COMPATIBLE },
+                        )
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     RadioButton(
                         selected = format == HistoryExportFormat.SPOTIFY_COMPATIBLE,
-                        onClick = { format = HistoryExportFormat.SPOTIFY_COMPATIBLE },
+                        onClick = null,
                     )
                     Text("Spotify互換形式")
                 }

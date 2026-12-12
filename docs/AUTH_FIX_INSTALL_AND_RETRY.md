@@ -16,8 +16,8 @@ Client secretは作成しません。`Files.ReadWrite` や `Files.ReadWrite.All`
 
 使用するAPK: `Morbify-Phase2-debug.apk`
 
-- version: `0.3.4-phase2-stabilityfix`（versionCode 7）
-- SHA-256: `bcdc8291a691ad372f4b5b5aa75c4cffc8b8e5c41b2e43ae7435688ccc775a85`
+- version: `0.3.6-phase2-transferfix`（versionCode 9）
+- SHA-256: `34bf0dde629c9a662db482e160f9d73927d39c5d7718843b10ea7246f6f38388`
 
 既存Morbifyをアンインストールせず、そのままAPKを開いて更新してください。application IDと署名はPhase 1と同じです。アンインストール、アプリデータ消去、ストレージ消去は行わないでください。
 

@@ -12,8 +12,8 @@ android {
         applicationId = "com.morbify.app"
         minSdk = 35
         targetSdk = 37
-        versionCode = 7
-        versionName = "0.3.4-phase2-stabilityfix"
+        versionCode = 9
+        versionName = "0.3.6-phase2-transferfix"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

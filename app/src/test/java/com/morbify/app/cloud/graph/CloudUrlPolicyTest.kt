@@ -18,6 +18,7 @@ class CloudUrlPolicyTest {
 
     @Test
     fun preauthenticatedTransferRequiresRecognizedMicrosoftHttpsOrigin() {
+        CloudUrlPolicy.requireMicrosoftTransfer("https://my.microsoftpersonalcontent.com/")
         CloudUrlPolicy.requireMicrosoftTransfer("https://sn3302.up.1drv.com/up/opaque-token")
         CloudUrlPolicy.requireMicrosoftTransfer("https://public.dm.files.1drv.com/content")
         CloudUrlPolicy.requireMicrosoftTransfer("https://storage.onedrive.live.com/items/content")
@@ -30,6 +31,21 @@ class CloudUrlPolicyTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             CloudUrlPolicy.requireMicrosoftTransfer("https://sn3302.up.1drv.com:8443/up/token")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            CloudUrlPolicy.requireMicrosoftTransfer("http://my.microsoftpersonalcontent.com/content")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            CloudUrlPolicy.requireMicrosoftTransfer("https://my.microsoftpersonalcontent.com:8443/content")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            CloudUrlPolicy.requireMicrosoftTransfer("https://user@my.microsoftpersonalcontent.com/content")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            CloudUrlPolicy.requireMicrosoftTransfer("https://evil.my.microsoftpersonalcontent.com/content")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            CloudUrlPolicy.requireMicrosoftTransfer("https://my.microsoftpersonalcontent.com.evil.example/content")
         }
     }
 }

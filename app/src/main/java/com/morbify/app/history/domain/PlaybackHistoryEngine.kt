@@ -45,13 +45,19 @@ class PlaybackHistoryEngine(
         } else {
             observation.copy(track = current.track)
         }
-        val stateAwareObservation = if (
-            effectiveObservation.stateUpdatedElapsedMs != null &&
+        val staleStateSample = effectiveObservation.stateUpdatedElapsedMs != null &&
             effectiveObservation.stateUpdatedElapsedMs < current.lastStateUpdateElapsedMs
+        val stateAwareObservation = if (
+            staleStateSample
         ) {
             effectiveObservation.copy(
+                track = current.track,
                 state = current.lastState,
                 speed = current.lastSpeed,
+                positionMs = current.lastPositionMs,
+                queueId = current.queueId,
+                playbackType = current.playbackType,
+                stateUpdatedElapsedMs = current.lastStateUpdateElapsedMs,
             )
         } else {
             effectiveObservation
@@ -116,6 +122,8 @@ class PlaybackHistoryEngine(
         accrueUntil(
             current,
             if (stateChanged) transitionElapsed(current, stateAwareObservation) else stateAwareObservation.elapsedRealtimeMs,
+            observedPosition = stateAwareObservation.positionMs,
+            observedPositionSampleElapsed = positionSampleElapsed(stateAwareObservation),
         )
         if (stateChanged && stateAwareObservation.state == ObservedPlaybackState.PAUSED) {
             current.pauseCount += 1
@@ -192,9 +200,10 @@ class PlaybackHistoryEngine(
             lastState = observation.state,
             lastSpeed = observation.speed.sanitizedSpeed(),
             lastStateUpdateElapsedMs = stateSampleElapsed(observation),
-            startPositionMs = observation.positionMs,
-            lastPositionMs = observation.positionMs,
-            lastPositionSampleElapsedMs = positionSampleElapsed(observation),
+            startPositionMs = validPosition(observation.track, observation.positionMs),
+            lastPositionMs = validPosition(observation.track, observation.positionMs),
+            lastPositionSampleElapsedMs = validPosition(observation.track, observation.positionMs)
+                ?.let { positionSampleElapsed(observation) },
             queueId = observation.queueId,
             playbackType = observation.playbackType,
             airplaneModeAtStart = observation.airplaneMode,
@@ -204,13 +213,27 @@ class PlaybackHistoryEngine(
         return current
     }
 
-    private fun accrueUntil(current: ActivePlayback, elapsedRealtimeMs: Long) {
+    private fun accrueUntil(
+        current: ActivePlayback,
+        elapsedRealtimeMs: Long,
+        observedPosition: Long? = null,
+        observedPositionSampleElapsed: Long? = null,
+    ) {
         val intervalMs = (elapsedRealtimeMs - current.lastElapsedRealtimeMs).coerceAtLeast(0L)
         when (current.lastState) {
             ObservedPlaybackState.PLAYING -> {
-                val trustedIntervalMs = intervalMs.coerceAtMost(maxTrustedPlayingGapMs)
-                current.msPlayed += (trustedIntervalMs * current.lastSpeed).toLong().coerceAtLeast(0L)
-                if (intervalMs > maxTrustedPlayingGapMs) current.hadUntrustedObservationGap = true
+                val positionAdvance = observedPositionAdvance(
+                    current = current,
+                    observedPosition = observedPosition,
+                    observedPositionSampleElapsed = observedPositionSampleElapsed,
+                )
+                if (positionAdvance != null) {
+                    current.msPlayed += positionAdvance
+                } else {
+                    val trustedIntervalMs = intervalMs.coerceAtMost(maxTrustedPlayingGapMs)
+                    current.msPlayed += (trustedIntervalMs * current.lastSpeed).toLong().coerceAtLeast(0L)
+                    if (intervalMs > maxTrustedPlayingGapMs) current.hadUntrustedObservationGap = true
+                }
             }
             ObservedPlaybackState.PAUSED -> current.pausedMs += intervalMs
             else -> Unit
@@ -261,7 +284,7 @@ class PlaybackHistoryEngine(
     }
 
     private fun updatePositionSample(current: ActivePlayback, observation: PlaybackObservation) {
-        val position = observation.positionMs ?: return
+        val position = validPosition(observation.track, observation.positionMs) ?: return
         val sampleElapsed = positionSampleElapsed(observation)
         val previousSampleElapsed = current.lastPositionSampleElapsedMs
         if (previousSampleElapsed == null || sampleElapsed > previousSampleElapsed) {
@@ -274,6 +297,28 @@ class PlaybackHistoryEngine(
         observation.stateUpdatedElapsedMs
             ?.coerceIn(0L, observation.elapsedRealtimeMs)
             ?: observation.elapsedRealtimeMs
+
+    private fun observedPositionAdvance(
+        current: ActivePlayback,
+        observedPosition: Long?,
+        observedPositionSampleElapsed: Long?,
+    ): Long? {
+        val previousPosition = current.lastPositionMs ?: return null
+        val previousSampleElapsed = current.lastPositionSampleElapsedMs ?: return null
+        val sampleElapsed = observedPositionSampleElapsed ?: return null
+        val position = observedPosition ?: return null
+        if (sampleElapsed <= previousSampleElapsed || position < previousPosition) return null
+        val sampleInterval = sampleElapsed - previousSampleElapsed
+        val expectedAdvance = (sampleInterval * current.lastSpeed).toLong().coerceAtLeast(0L)
+        if (position - previousPosition > expectedAdvance + POSITION_DRIFT_TOLERANCE_MS) return null
+        return position - previousPosition
+    }
+
+    private fun validPosition(track: TrackDescriptor, position: Long?): Long? {
+        val value = position?.takeIf { it >= 0L } ?: return null
+        val duration = track.durationMs
+        return if (duration != null && value > duration + POSITION_RANGE_TOLERANCE_MS) null else value
+    }
 
     private fun stateSampleElapsed(observation: PlaybackObservation): Long =
         observation.stateUpdatedElapsedMs
@@ -361,6 +406,8 @@ class PlaybackHistoryEngine(
     companion object {
         private const val MID_TRACK_POSITION_THRESHOLD_MS = 2_000L
         private const val OBSERVATION_DELAY_TOLERANCE_MS = 15_000L
+        private const val POSITION_DRIFT_TOLERANCE_MS = 5_000L
+        private const val POSITION_RANGE_TOLERANCE_MS = 1_000L
     }
 
     private val maxTrustedPlayingGapMs = checkpointIntervalMs + OBSERVATION_DELAY_TOLERANCE_MS

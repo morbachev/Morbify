@@ -27,6 +27,7 @@ internal class SpotifySessionCoordinator(
     private val mediaSessionManager = context.getSystemService(MediaSessionManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val trackedControllers = linkedMapOf<MediaSession.Token, TrackedController>()
+    private var primarySessionToken: MediaSession.Token? = null
     private val checkpointRunnable = object : Runnable {
         override fun run() {
             val controller = primaryController() ?: return
@@ -66,6 +67,7 @@ internal class SpotifySessionCoordinator(
             )
         }
         trackedControllers.clear()
+        primarySessionToken = null
         DiagnosticRepository.setSessions(0, null)
     }
 
@@ -105,6 +107,7 @@ internal class SpotifySessionCoordinator(
             .toList()
             .forEach { tracked ->
                 trackedControllers.remove(tracked.controller.sessionToken)
+                if (primarySessionToken == tracked.controller.sessionToken) primarySessionToken = null
                 detach(
                     tracked = tracked,
                     eventType = "active_session_removed",
@@ -236,10 +239,19 @@ internal class SpotifySessionCoordinator(
         DiagnosticRepository.setSessions(trackedControllers.size, media)
     }
 
-    private fun primaryController(): MediaController? = trackedControllers.values
-        .map { it.controller }
-        .firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
-        ?: trackedControllers.values.firstOrNull()?.controller
+    private fun primaryController(): MediaController? {
+        primarySessionToken?.let { token ->
+            trackedControllers[token]?.controller?.let { controller ->
+                if (controller.playbackState?.state == PlaybackState.STATE_PLAYING) return controller
+            }
+        }
+        val selected = trackedControllers.values
+            .map { it.controller }
+            .firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+            ?: trackedControllers.values.firstOrNull()?.controller
+        primarySessionToken = selected?.sessionToken
+        return selected
+    }
 
     private fun scheduleCheckpoint() {
         mainHandler.removeCallbacks(checkpointRunnable)
@@ -254,7 +266,9 @@ internal class SpotifySessionCoordinator(
         state: PlaybackState? = controller?.playbackState,
     ) {
         controller ?: return
-        val rawMediaId = metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)
+        val currentMetadata = controller.metadata
+        val currentState = controller.playbackState
+        val rawMediaId = currentMetadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)
         val safeMediaId = SafeText.mediaIdentifier(rawMediaId)
             ?.takeUnless { it.startsWith("[redacted-") }
         PlaybackHistoryRuntime.submit(
@@ -263,17 +277,17 @@ internal class SpotifySessionCoordinator(
                 elapsedRealtimeMs = SystemClock.elapsedRealtime(),
                 stateUpdatedElapsedMs = state?.lastPositionUpdateTime,
                 track = TrackDescriptor(
-                    trackName = SafeText.text(metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)),
-                    artistName = SafeText.text(metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)),
-                    albumName = SafeText.text(metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM)),
-                    albumArtistName = SafeText.text(metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)),
+                    trackName = SafeText.text(currentMetadata?.getString(MediaMetadata.METADATA_KEY_TITLE)),
+                    artistName = SafeText.text(currentMetadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)),
+                    albumName = SafeText.text(currentMetadata?.getString(MediaMetadata.METADATA_KEY_ALBUM)),
+                    albumArtistName = SafeText.text(currentMetadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)),
                     mediaId = safeMediaId,
-                    durationMs = metadata?.longOrNull(MediaMetadata.METADATA_KEY_DURATION),
+                    durationMs = currentMetadata?.longOrNull(MediaMetadata.METADATA_KEY_DURATION),
                 ).withSpotifyLocalUriFallback(),
-                state = observedState(state?.state),
-                positionMs = state?.position?.takeIf { it >= 0L },
-                speed = state?.playbackSpeed ?: 0f,
-                queueId = state?.activeQueueItemId
+                state = observedState(currentState?.state),
+                positionMs = currentState?.position?.takeIf { it >= 0L },
+                speed = currentState?.playbackSpeed ?: 0f,
+                queueId = currentState?.activeQueueItemId
                     ?.takeUnless { it == MediaSession.QueueItem.UNKNOWN_ID.toLong() },
                 playbackType = playbackTypeName(controller.playbackInfo.playbackType),
                 airplaneMode = Settings.Global.getInt(
